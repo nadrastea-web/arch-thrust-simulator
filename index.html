@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CAD-SIM 04 // Soil & Arch Thrust Analyzer</title>
+<style>
+  :root {
+    --bg: #07131e;
+    --panel: #0c1f30;
+    --grid: rgba(0, 212, 255, 0.08);
+    --cyan: #00d4ff;
+    --amber: #ffaa00;
+    --danger: #ff3b5c;
+    --safe: #00f59b;
+    --text: #d8f3ff;
+  }
+  * { box-sizing: border-box; font-family: 'Courier New', Courier, monospace; }
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    background-image: 
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+  }
+  header {
+    width: 100%;
+    max-width: 960px;
+    border: 1px solid var(--cyan);
+    background: var(--panel);
+    padding: 12px 20px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+    box-shadow: 0 0 15px rgba(0, 212, 255, 0.15);
+  }
+  header h1 { margin: 0; font-size: 1.1rem; letter-spacing: 2px; color: var(--cyan); }
+  .badge { border: 1px solid var(--amber); color: var(--amber); padding: 3px 8px; font-size: 0.75rem; }
+  .container {
+    width: 100%;
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: 1fr 300px;
+    gap: 16px;
+  }
+  @media (max-width: 768px) { .container { grid-template-columns: 1fr; } }
+  .canvas-box {
+    border: 1px solid var(--cyan);
+    background: #050e17;
+    position: relative;
+    padding: 10px;
+  }
+  canvas { width: 100%; height: 400px; display: block; }
+  .controls {
+    border: 1px solid var(--cyan);
+    background: var(--panel);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  label { font-size: 0.8rem; display: flex; justify-content: space-between; color: #8ecae6; }
+  input[type=range] { accent-color: var(--cyan); cursor: pointer; }
+  .readout {
+    border-top: 1px dashed var(--cyan);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 0.85rem;
+  }
+  .status-box {
+    padding: 10px;
+    text-align: center;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    border: 1px solid var(--safe);
+    color: var(--safe);
+    background: rgba(0, 245, 155, 0.08);
+    transition: all 0.2s;
+  }
+  .status-warn { border-color: var(--amber); color: var(--amber); background: rgba(255, 170, 0, 0.1); }
+  .status-fail { border-color: var(--danger); color: var(--danger); background: rgba(255, 59, 92, 0.15); animation: pulse 0.8s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>[DWG-SIM 04] // ARCH THRUST & SOIL BEARING LAB</h1>
+  <span class="badge">LIVE PHYSICS ENGINE</span>
+</header>
+
+<div class="container">
+  <div class="canvas-box">
+    <canvas id="simCanvas" width="600" height="400"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="control-group">
+      <label><span>ARCH SPAN (L)</span><span id="valSpan">12.0 m</span></label>
+      <input type="range" id="span" min="6" max="24" step="0.5" value="12">
+    </div>
+    <div class="control-group">
+      <label><span>ARCH RISE (h)</span><span id="valRise">4.0 m</span></label>
+      <input type="range" id="rise" min="1.5" max="8" step="0.5" value="4">
+    </div>
+    <div class="control-group">
+      <label><span>CROWN LOAD (w)</span><span id="valLoad">35 kN/m</span></label>
+      <input type="range" id="load" min="10" max="120" step="5" value="35">
+    </div>
+    <div class="control-group">
+      <label><span>SOIL CAPACITY (q)</span><span id="valSoil">180 kPa</span></label>
+      <input type="range" id="soil" min="60" max="400" step="10" value="180">
+    </div>
+
+    <div class="readout">
+      <div>HORIZ. THRUST (H): <strong id="outThrust" style="color:var(--amber)">0 kN</strong></div>
+      <div>RESULTANT FORCE (R): <strong id="outResultant">0 kN</strong></div>
+      <div>SOIL PRESSURE: <strong id="outPressure">0 kPa</strong></div>
+      <div>SAFETY FACTOR: <strong id="outSF">0.00</strong></div>
+      <div id="statusBox" class="status-box">STATUS: NOMINAL</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d');
+const inputs = ['span', 'rise', 'load', 'soil'].map(id => document.getElementById(id));
+let tick = 0;
+
+function draw() {
+  tick += 0.04;
+  const L = parseFloat(document.getElementById('span').value);
+  const h = parseFloat(document.getElementById('rise').value);
+  const w = parseFloat(document.getElementById('load').value);
+  const qMax = parseFloat(document.getElementById('soil').value);
+
+  document.getElementById('valSpan').textContent = L.toFixed(1) + ' m';
+  document.getElementById('valRise').textContent = h.toFixed(1) + ' m';
+  document.getElementById('valLoad').textContent = w + ' kN/m';
+  document.getElementById('valSoil').textContent = qMax + ' kPa';
+
+  // Parabolic Arch Physics
+  const H = (w * L * L) / (8 * h);
+  const V = (w * L) / 2;
+  const R = Math.sqrt(H * H + V * V);
+  const footingArea = 2.2; // m^2 effective abutment bearing area
+  const pressure = R / footingArea;
+  const sf = qMax / pressure;
+
+  document.getElementById('outThrust').textContent = H.toFixed(1) + ' kN';
+  document.getElementById('outResultant').textContent = R.toFixed(1) + ' kN';
+  document.getElementById('outPressure').textContent = pressure.toFixed(1) + ' kPa';
+  document.getElementById('outSF').textContent = sf.toFixed(2);
+
+  const statusBox = document.getElementById('statusBox');
+  let stateColor = '#00f59b';
+  let shake = 0;
+  if (sf < 1.0) {
+    statusBox.textContent = 'CRITICAL: SOIL SHEAR FAILURE';
+    statusBox.className = 'status-box status-fail';
+    stateColor = '#ff3b5c';
+    shake = Math.sin(tick * 12) * 3;
+  } else if (sf < 1.5) {
+    statusBox.textContent = 'WARNING: LOW SAFETY MARGIN';
+    statusBox.className = 'status-box status-warn';
+    stateColor = '#ffaa00';
+  } else {
+    statusBox.textContent = 'STATUS: STRUCTURALLY STABLE';
+    statusBox.className = 'status-box';
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.translate(shake, shake * 0.5);
+
+  const cx = canvas.width / 2;
+  const baseY = 310;
+  const scaleX = 18;
+  const scaleY = 22;
+  const halfW = (L / 2) * scaleX;
+  const archH = h * scaleY;
+
+  // Soil Strata Layer
+  ctx.fillStyle = 'rgba(0, 212, 255, 0.06)';
+  ctx.fillRect(20, baseY, canvas.width - 40, 70);
+  ctx.strokeStyle = '#00d4ff';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(20, baseY);
+  ctx.lineTo(canvas.width - 20, baseY);
+  ctx.stroke();
+
+  // Animated Soil Stress Ripples under Abutments
+  const ripple = (tick * 15) % 30;
+  ctx.strokeStyle = stateColor;
+  ctx.globalAlpha = 1 - ripple / 30;
+  [-halfW, halfW].forEach(offset => {
+    ctx.beginPath();
+    ctx.arc(cx + offset, baseY + 5, 10 + ripple, 0, Math.PI);
+    ctx.stroke();
+  });
+  ctx.globalAlpha = 1;
+
+  // Animated Load Arrows above Arch
+  const numArrows = Math.floor(L / 1.5);
+  const arrowPulse = Math.sin(tick * 2) * 4;
+  ctx.strokeStyle = '#ffaa00';
+  ctx.fillStyle = '#ffaa00';
+  for (let i = -numArrows / 2; i <= numArrows / 2; i++) {
+    const ax = cx + (i / (numArrows / 2)) * halfW * 0.9;
+    const normX = (ax - cx) / halfW;
+    const ay = baseY - archH * (1 - normX * normX);
+    const len = 18 + (w / 120) * 28;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - len - 12 + arrowPulse);
+    ctx.lineTo(ax, ay - 8 + arrowPulse);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - 6 + arrowPulse);
+    ctx.lineTo(ax - 3, ay - 12 + arrowPulse);
+    ctx.lineTo(ax + 3, ay - 12 + arrowPulse);
+    ctx.fill();
+  }
+
+  // Parabolic Arch Rib
+  ctx.strokeStyle = stateColor;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  for (let x = -halfW; x <= halfW; x += 4) {
+    const norm = x / halfW;
+    const y = baseY - archH * (1 - norm * norm);
+    if (x === -halfW) ctx.moveTo(cx + x, y);
+    else ctx.lineTo(cx + x, y);
+  }
+  ctx.stroke();
+
+  // Animated Force Flow Particles along the Arch
+  for (let p = 0; p < 6; p++) {
+    const t = ((tick * 0.4 + p / 6) % 1);
+    [-1, 1].forEach(dir => {
+      const px = cx + dir * t * halfW;
+      const py = baseY - archH * (1 - t * t);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  // Thrust Vector Arrows at Base
+  const thrustLen = Math.min(95, 25 + H * 0.25);
+  ctx.strokeStyle = '#ff3b5c';
+  ctx.lineWidth = 2.5;
+  [-1, 1].forEach(dir => {
+    const bx = cx + dir * halfW;
+    ctx.beginPath();
+    ctx.moveTo(bx, baseY);
+    ctx.lineTo(bx + dir * thrustLen, baseY + 25);
+    ctx.stroke();
+  });
+
+  // CAD Dimension Lines
+  ctx.fillStyle = '#8ecae6';
+  ctx.font = '11px Courier New';
+  ctx.fillText(`SPAN L = ${L.toFixed(1)}m`, cx - 42, baseY + 55);
+  ctx.fillText(`RISE h = ${h.toFixed(1)}m`, cx + 8, baseY - archH / 2);
+
+  ctx.restore();
+  requestAnimationFrame(draw);
+}
+
+draw();
+</script>
+</body>
+</html>
